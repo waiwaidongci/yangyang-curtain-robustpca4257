@@ -63,3 +63,27 @@ def finish(conn, run_id, claim_token, report, failure):
         lease_until=NULL, claim_token=NULL WHERE id=%s AND claim_token=%s AND state='running' RETURNING id""",
         (state, payload, failure, run_id, claim_token),
     ).fetchone()
+
+
+def affected_by_return(conn, dataset_ids):
+    """Runs across the original batch and its replacement batches.
+
+    Succeeded reports are withdrawn (readings removed); queued jobs are pulled
+    before they can start; running jobs keep their lease and simply expire.
+    """
+    return conn.execute(
+        """SELECT * FROM runs WHERE dataset_id = ANY(%s)
+        AND state IN ('queued','succeeded')
+        ORDER BY created_at, id FOR UPDATE""",
+        (dataset_ids,),
+    ).fetchall()
+
+
+def withdraw(conn, run_id):
+    """Drop the original readings and invalidate the report's published surface."""
+    return conn.execute(
+        """UPDATE runs SET state='withdrawn', report=NULL, failure=NULL,
+        finished_at=now(), lease_until=NULL, claim_token=NULL
+        WHERE id=%s AND state IN ('queued','succeeded') RETURNING id""",
+        (run_id,),
+    ).fetchone()

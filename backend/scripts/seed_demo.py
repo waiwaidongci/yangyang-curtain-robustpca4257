@@ -1,4 +1,4 @@
-"""Create the three local accounts and deterministic observations once."""
+"""Create the local role accounts and deterministic observations once."""
 import json
 
 from src.config import settings

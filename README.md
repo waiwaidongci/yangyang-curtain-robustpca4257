@@ -17,8 +17,9 @@ curl --fail http://127.0.0.1:18288/api/workflow
 
 | 用户 | 角色权限 |
 |---|---|
-| analyst | 导入观测、提交计算、浏览并下载已发布产物 |
+| analyst | 导入观测、登记/归还外借试片、提交计算、浏览并下载已发布产物 |
 | reviewer | 审核门槛、记录最终结论、读取审计、下载已发布产物 |
+| repair | 修补岗：按原单签收幕段、回读签收凭据 |
 | reader | 查看观测、运行摘要和已发布产物 |
 
 ## 按班次交接
@@ -47,6 +48,20 @@ curl --fail http://127.0.0.1:18288/api/auth/login \
 参数 `mode=all|routine|review` 用于筛选，`limit` 和 `offset` 用于分页。
 按 `repeat_channel` 返回分组数量和复核数，可把 `group_totals` 中的键传给 `group` 取得组内分页。
 响应包含原始观测批次 SHA-256，便于下游追踪。
+
+## 外借试片、退片撤回与签收
+
+巡检可使用外借试片。试片登记、归还和签收遵循以下规则，全部在数据库事务内完成：
+
+1. 分析员用 `POST /api/curtain-inspection-segments/{dataset_id}/loaned-swatches` 把批次内某个观测登记为外借试片（`on_loan`），`GET` 同路径可按 `status` 回读。
+2. 试片归还走 `POST .../swatch-returns`，可一次确认多个 `observation_ids`。归还后系统不再保留该读数：
+   - 所有仍引用它的成功报告置为 `withdrawn`，清空 report（原读数不保留），发布与复核接口一律拒绝；排队中的作业直接撤回，不产生血缘。
+   - 以剔除全部已退试片后的观测生成新接替批次（命名带 `-returned-N`），并按**原参数**入队接替 run，新旧 run 通过 `run_lineage` 串联。
+   - 未签收的旧单作废；只有读数本身被退的签收凭据置 `voided`，其余幕段的签收保持 `active` 并沿接替链传递。
+3. 修补岗通过 `POST /api/runs/{run_id}/signoffs` 按**原单**签收幕段，凭据冻结当时的 `repeat_channel`（复测通道）、`review`（超线结论）和 `sparse_peak`。接替 run 重算即便改判，已签收幕段仍以原单核验为准，新算数值同时保留在记录中（`signed_off`、`original_signed_*` 字段）。
+4. 退片与签收并发时，统一按试片 id 排序加行锁、再锁 run，按确认顺序串行化，避免死锁；未完成确认的旧单作废。
+5. 发单闸门：只要存在已退试片且其撤回报告链还没有全部获批的接替报告，`POST /api/runs` 返回 `409 replacement_pending`；对仍含已退读数的原批次提交返回 `409 returned_swatches_present`，应改对接替批次发单。
+6. 按批回读：`GET /api/runs/{run_id}/replacement-chain` 返回接替报告链及每环状态/是否获批；`GET /api/signoff-credentials` 支持按 `dataset_id`、`status` 分页回读签收凭据，`GET /api/runs/{run_id}/signoffs` 回读单报告凭据。
 
 ## 观测与算法
 

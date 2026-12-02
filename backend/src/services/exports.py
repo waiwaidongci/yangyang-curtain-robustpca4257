@@ -3,7 +3,7 @@ import io
 
 from src.database import pool
 from src.domain.contract import PRIMARY_OUTPUT, RESOURCE
-from src.enums import Verdict
+from src.enums import RunState, Verdict
 from src.errors import Problem
 from src.models import reviews, runs
 
@@ -13,6 +13,10 @@ def publication(run_id):
         run = runs.retrieve(conn, run_id)
         if run is None:
             raise Problem(404, "run_missing", "Run was not found.")
+        if run["state"] == RunState.WITHDRAWN:
+            raise Problem(409, "run_withdrawn",
+                          "This report was withdrawn after its loaned swatches were returned. "
+                          "Read its replacement chain instead.")
         review = reviews.retrieve(conn, run_id)
     if review is None or review["verdict"] != Verdict.APPROVE:
         raise Problem(409, "release_not_approved", "Publication requires reviewer approval.")
@@ -23,6 +27,8 @@ def publication(run_id):
         "dataset_sha256": run["report"]["dataset_sha256"],
         "handoff": run["report"]["handoff"],
         "diagnostics": run["report"]["diagnostics"],
+        "excluded_returned_swatches": run["report"].get("excluded_returned_swatches", []),
+        "signed_off_segments": run["report"].get("signed_off_segments", []),
         "artifact": run["report"]["artifact"],
         "review": review,
     }
